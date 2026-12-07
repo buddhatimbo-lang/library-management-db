@@ -1,0 +1,123 @@
+-- =====================================================================
+-- 06_testing.sql  - database tests
+-- Run on a freshly built database (scripts 01-04 done, nothing changed since).
+-- PART A is read-only: run it and take ONE screenshot of the result for the report.
+-- PART B tests the rules with errors you should see: do it step by step.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- PART A: automatic checks (every row should say PASS)
+-- ---------------------------------------------------------------------
+SELECT 'T01 books has 18 rows' AS test,
+       CASE WHEN COUNT(*) = 18 THEN 'PASS' ELSE 'FAIL' END AS result FROM books
+UNION ALL
+SELECT 'T02 members has 10 rows',
+       CASE WHEN COUNT(*) = 10 THEN 'PASS' ELSE 'FAIL' END FROM members
+UNION ALL
+SELECT 'T03 loans has 10 rows',
+       CASE WHEN COUNT(*) = 10 THEN 'PASS' ELSE 'FAIL' END FROM loans
+UNION ALL
+SELECT 'T04 items has 8 rows',
+       CASE WHEN COUNT(*) = 8 THEN 'PASS' ELSE 'FAIL' END FROM items
+UNION ALL
+SELECT 'T05 six loans are still open',
+       CASE WHEN COUNT(*) = 6 THEN 'PASS' ELSE 'FAIL' END FROM loans WHERE return_date IS NULL
+UNION ALL
+SELECT 'T06 books.available matches the loans for every book',
+       CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'FAIL' END
+FROM books b
+WHERE b.available <> NOT EXISTS (
+    SELECT 1 FROM loans l WHERE l.book_id = b.id AND l.return_date IS NULL)
+UNION ALL
+SELECT 'T07 v_available_books shows 12 books',
+       CASE WHEN COUNT(*) = 12 THEN 'PASS' ELSE 'FAIL' END FROM v_available_books
+UNION ALL
+SELECT 'T08 v_current_loans shows 6 loans',
+       CASE WHEN COUNT(*) = 6 THEN 'PASS' ELSE 'FAIL' END FROM v_current_loans
+UNION ALL
+SELECT 'T09 v_member_loans shows all 10 members',
+       CASE WHEN COUNT(*) = 10 THEN 'PASS' ELSE 'FAIL' END FROM v_member_loans
+UNION ALL
+SELECT 'T10 fn_member_open_loans(1) = 1',
+       CASE WHEN fn_member_open_loans(1) = 1 THEN 'PASS' ELSE 'FAIL' END
+UNION ALL
+SELECT 'T11 fn_is_book_available: book 2 on loan, book 6 free',
+       CASE WHEN fn_is_book_available(2) = FALSE AND fn_is_book_available(6) = TRUE
+            THEN 'PASS' ELSE 'FAIL' END
+UNION ALL
+SELECT 'T12 four indexes created (idx_*)',
+       CASE WHEN COUNT(*) = 4 THEN 'PASS' ELSE 'FAIL' END
+FROM pg_indexes WHERE schemaname = 'public' AND indexname LIKE 'idx%'
+UNION ALL
+SELECT 'T13 two triggers created (trg_*)',
+       CASE WHEN COUNT(*) = 2 THEN 'PASS' ELSE 'FAIL' END
+FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE 'trg%'
+UNION ALL
+SELECT 'T14 two stored procedures created (sp_*)',
+       CASE WHEN COUNT(*) = 2 THEN 'PASS' ELSE 'FAIL' END
+FROM information_schema.routines
+WHERE routine_schema = 'public' AND routine_type = 'PROCEDURE' AND routine_name LIKE 'sp%';
+
+
+-- ---------------------------------------------------------------------
+-- PART B: rule tests. Run each block on its own.
+-- Each one must give the error shown in the comment. After the error run: ROLLBACK;
+-- Write the result (error message) in the "Testing results" table of your report.
+-- ---------------------------------------------------------------------
+
+-- B1. Duplicate email must be rejected
+BEGIN;
+INSERT INTO members (name, email) VALUES ('Copy', 'kamara@mail.com');
+-- Expected: ERROR duplicate key value violates unique constraint "members_email_key"
+ROLLBACK;
+
+-- B2. Duplicate ISBN must be rejected
+BEGIN;
+INSERT INTO books (title, author, isbn) VALUES ('Clone', 'Nobody', '1234567890');
+-- Expected: ERROR duplicate key value violates unique constraint "books_isbn_key"
+ROLLBACK;
+
+-- B3. Invalid member type must be rejected
+BEGIN;
+INSERT INTO members (name, email, member_type) VALUES ('Visitor', 'visitor@mail.com', 'visitor');
+-- Expected: ERROR new row for relation "members" violates check constraint "ck_members_type"
+ROLLBACK;
+
+-- B4. Invalid item type must be rejected
+BEGIN;
+INSERT INTO items (title, item_type, detail) VALUES ('Vinyl', 'record', '33');
+-- Expected: ERROR new row for relation "items" violates check constraint "ck_items_type"
+ROLLBACK;
+
+-- B5. A loan for a member that does not exist must be rejected (foreign key)
+BEGIN;
+INSERT INTO loans (member_id, book_id) VALUES (999, 6);
+-- Expected: ERROR insert or update on table "loans" violates foreign key constraint "loans_member_id_fkey"
+ROLLBACK;
+
+-- B6. Return date before loan date must be rejected
+BEGIN;
+INSERT INTO loans (member_id, book_id, loan_date, return_date)
+VALUES (5, 6, CURRENT_DATE, CURRENT_DATE - 1);
+-- Expected: ERROR new row for relation "loans" violates check constraint "ck_loans_dates"
+ROLLBACK;
+
+-- B7. Trigger: borrowing a book that is already on loan must be rejected
+BEGIN;
+CALL sp_borrow_book(5, 4);
+-- Expected: ERROR This book is already on loan.
+ROLLBACK;
+
+-- B8. Procedures and triggers working together (no error: compare the three results)
+BEGIN;
+CALL sp_borrow_book(5, 6);
+SELECT available FROM books WHERE id = 6;     -- Expected: false
+CALL sp_return_book(6);
+SELECT available FROM books WHERE id = 6;     -- Expected: true
+ROLLBACK;
+
+-- B9. Returning a book that is not on loan must be rejected
+BEGIN;
+CALL sp_return_book(6);
+-- Expected: ERROR Book 6 is not currently on loan.
+ROLLBACK;
