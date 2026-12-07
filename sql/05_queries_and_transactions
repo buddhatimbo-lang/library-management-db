@@ -1,0 +1,167 @@
+-- =====================================================================
+-- 05_queries_and_transactions.sql
+-- SQL queries for the presentation (Task 3) and transactions (Task 4).
+-- Run AFTER scripts 01-04, on a freshly built database, ONE SECTION AT A TIME.
+-- The ids used below (members 1-10, books 1-18) are the ones created by
+-- 02_sample_data.sql in a new database. Check them first with:
+--   SELECT id, name FROM members;   SELECT id, title, available FROM books;
+-- Sections 5-8 use BEGIN ... ROLLBACK, so the data is unchanged afterwards.
+-- Lines marked EXPECTED ERROR fail on purpose. After an error the transaction
+-- is stuck ("current transaction is aborted"): just run  ROLLBACK;  and continue.
+-- =====================================================================
+
+
+-- =====================================================================
+-- 1. SELECT: reading and filtering data
+-- =====================================================================
+SELECT * FROM books ORDER BY id;                                  -- all books
+SELECT title, isbn FROM books WHERE author = 'Mary Jones';        -- one author
+SELECT title FROM books WHERE available = FALSE ORDER BY title;   -- books on loan
+SELECT name, email FROM members WHERE member_type = 'staff';      -- staff only
+SELECT title, detail AS minutes FROM items
+WHERE item_type = 'dvd' ORDER BY title;                           -- DVDs
+SELECT title FROM books WHERE title LIKE '%Python%';              -- text search
+
+
+-- =====================================================================
+-- 2. JOIN: combining tables
+-- =====================================================================
+
+-- Who borrowed which book (all loans)
+SELECT m.name AS member, b.title AS book, l.loan_date, l.return_date
+FROM loans l
+JOIN members m ON m.id = l.member_id
+JOIN books   b ON b.id = l.book_id
+ORDER BY l.loan_date;
+
+-- Members who have never borrowed a book (LEFT JOIN)
+SELECT m.name
+FROM members m
+LEFT JOIN loans l ON l.member_id = m.id
+WHERE l.id IS NULL;
+
+
+-- =====================================================================
+-- 3. GROUP BY, aggregates and subqueries
+-- =====================================================================
+SELECT author, COUNT(*) AS number_of_books
+FROM books GROUP BY author ORDER BY number_of_books DESC, author;
+
+SELECT m.name, COUNT(*) AS loans_made
+FROM members m JOIN loans l ON l.member_id = m.id
+GROUP BY m.name
+HAVING COUNT(*) > 1;
+
+SELECT item_type, COUNT(*) AS total FROM items GROUP BY item_type;
+
+-- Books that were never borrowed (subquery)
+SELECT title FROM books
+WHERE id NOT IN (SELECT book_id FROM loans);
+
+
+-- =====================================================================
+-- 4. VIEWS
+-- =====================================================================
+SELECT * FROM v_available_books;
+SELECT * FROM v_current_loans;
+SELECT * FROM v_member_loans ORDER BY total_loans DESC;
+
+
+-- =====================================================================
+-- 5. INSERT, UPDATE, DELETE (undone with ROLLBACK)
+-- =====================================================================
+BEGIN;
+INSERT INTO books (title, author, isbn)
+VALUES ('Demo Book', 'Demo Author', '1111111111') RETURNING *;
+UPDATE books SET title = 'Demo Book, 2nd Edition' WHERE isbn = '1111111111' RETURNING *;
+DELETE FROM books WHERE isbn = '1111111111' RETURNING *;
+ROLLBACK;
+
+
+-- =====================================================================
+-- 6. FUNCTIONS
+-- =====================================================================
+SELECT fn_member_open_loans(1) AS fatmata_open_loans;     -- 1
+SELECT fn_is_book_available(2) AS advanced_python_free;   -- false (on loan)
+SELECT fn_is_book_available(6) AS postgresql_free;        -- true
+SELECT name, fn_member_open_loans(id) AS open_loans FROM members ORDER BY id;
+
+
+-- =====================================================================
+-- 7. STORED PROCEDURES AND TRIGGERS
+-- =====================================================================
+
+-- 7.1 Borrow and return: the trigger changes books.available by itself
+BEGIN;
+SELECT id, title, available FROM books WHERE id = 6;    -- available = true
+CALL sp_borrow_book(5, 6);                              -- Isatu borrows book 6
+SELECT id, title, available FROM books WHERE id = 6;    -- available = false
+CALL sp_return_book(6);
+SELECT id, title, available FROM books WHERE id = 6;    -- available = true again
+ROLLBACK;
+
+-- 7.2 Trigger blocks a book that is already on loan   (EXPECTED ERROR)
+BEGIN;
+CALL sp_borrow_book(5, 4);       -- book 4 (Database Systems) is already on loan
+ROLLBACK;
+
+-- 7.3 Deleting a member releases the books they held
+BEGIN;
+SELECT id, title, available FROM books WHERE id = 2;    -- false (Fatmata has it)
+DELETE FROM members WHERE id = 1;                       -- cascade deletes her loans
+SELECT id, title, available FROM books WHERE id = 2;    -- true
+ROLLBACK;
+
+-- 7.4 Unknown member    (EXPECTED ERROR)
+BEGIN;
+CALL sp_borrow_book(999, 6);
+ROLLBACK;
+
+
+-- =====================================================================
+-- 8. TRANSACTIONS: BEGIN / COMMIT / ROLLBACK / SAVEPOINT
+-- =====================================================================
+
+-- 8.1 COMMIT saves the changes (then we clean up)
+BEGIN;
+INSERT INTO members (name, email, member_type, extra_info)
+VALUES ('Commit Demo', 'commit.demo@mail.com', 'student', 'STU900');
+COMMIT;
+SELECT * FROM members WHERE email = 'commit.demo@mail.com';   -- still there
+DELETE FROM members WHERE email = 'commit.demo@mail.com';     -- clean up
+
+-- 8.2 ROLLBACK undoes everything since BEGIN
+BEGIN;
+INSERT INTO members (name, email, member_type, extra_info)
+VALUES ('Rollback Demo', 'rollback.demo@mail.com', 'student', 'STU901');
+SELECT COUNT(*) AS members_inside_transaction FROM members;   -- 11
+ROLLBACK;
+SELECT COUNT(*) AS members_after_rollback FROM members;       -- 10
+
+-- 8.3 SAVEPOINT: undo only part of a transaction
+BEGIN;
+INSERT INTO books (title, author, isbn) VALUES ('Keep Me', 'Author A', '2222222222');
+SAVEPOINT after_first_book;
+INSERT INTO books (title, author, isbn) VALUES ('Drop Me', 'Author B', '3333333333');
+ROLLBACK TO SAVEPOINT after_first_book;
+SELECT title FROM books WHERE isbn IN ('2222222222', '3333333333');   -- only "Keep Me"
+ROLLBACK;
+
+-- 8.4 A transaction that fails is cancelled completely  (EXPECTED ERROR)
+BEGIN;
+INSERT INTO members (name, email) VALUES ('Good Row', 'good.row@mail.com');
+INSERT INTO members (name, email) VALUES ('Duplicate', 'kamara@mail.com');   -- email already exists
+ROLLBACK;
+SELECT COUNT(*) FROM members WHERE email = 'good.row@mail.com';       -- 0
+
+
+-- =====================================================================
+-- 9. INDEXES
+-- =====================================================================
+SELECT tablename, indexname FROM pg_indexes
+WHERE schemaname = 'public' ORDER BY tablename, indexname;
+
+-- Tables are tiny, so PostgreSQL normally ignores indexes. This shows the index would be used:
+SET enable_seqscan = off;
+EXPLAIN SELECT * FROM books WHERE author = 'Mary Jones';
+RESET enable_seqscan;
