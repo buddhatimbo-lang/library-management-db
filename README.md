@@ -4,7 +4,7 @@ Database Systems final project (DCOMP114), Limkokwing University Sierra Leone.
 This repository holds the PostgreSQL database that is the back-end of our OOP 1 Library Management System (Python / PyQt6).
 
 ## Group members
-- (add names and student IDs)
+- Alhaji W. Timbo, Ibrahim Orda Bangura, Rahshidatu A M. Kamara, Francess Elizabeth Blandshard, Alie Badara Jalloh
 
 ## About the database
 Database name: `library_final` (PostgreSQL 18, managed with pgAdmin 4). It has four tables:
